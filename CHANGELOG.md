@@ -228,6 +228,8 @@ All notable changes to this project are documented here. The format follows
   removed back into the page, as on Greenhouse job pages. Nothing had a size
   from then on, so Puppeteer and Playwright waited in vain to click. A layout
   that fails is now also made again, up to three times.
+- `clientWidth`, `clientHeight`, `scrollWidth` and `scrollHeight` of inline
+  elements are 0. They kept the size of a box the element had before.
 - `js.errors` gives the reason and place when a promise job fails, instead of
   only saying that one did.
 - Pages stopped at `console.assert`, `group`, `count`, `time` and other methods

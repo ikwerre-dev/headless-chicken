@@ -380,6 +380,9 @@ impl Copy {
                 [0.0, 0.0, size[0], size[1]],
                 [at.x, at.y, width.max(size[0]), height.max(size[1])],
             )
+        } else if node.is_non_atomic_inline() {
+            // It has no box of its own, only one it may have had before.
+            Default::default()
         } else {
             let at = node.scroll_offset();
             (
