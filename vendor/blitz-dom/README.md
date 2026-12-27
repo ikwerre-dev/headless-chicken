@@ -12,6 +12,9 @@ take less memory, which halves what a long table needs together with
 - `config.rs`, `tree.rs`: `DocumentConfig::node_capacity` makes room for all
   nodes at once.
 - `text/parley/inline.rs`: a smaller list for the boxes within a text.
+- `layout/construct.rs`, `resolve.rs`: an element that has no box of its own any
+  more forgets what was laid out in it, and is built anew if it gets one again.
+  Its list went stale when a child was removed.
 
 And `layout/inline/layout.rs` measures plain text once, and does not break its
 only line again for the same width. Tables ask for both several times.

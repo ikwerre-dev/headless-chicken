@@ -1023,6 +1023,13 @@ pub(crate) fn find_inline_layout_embedded_boxes(
         });
     }
 
+    // headless-chicken: what was laid out in a box the node had before is
+    // forgotten, as nobody keeps that list up to date from now on.
+    fn lose_box(node: &mut Node) {
+        node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+        *node.layout_children.borrow_mut() = None;
+    }
+
     fn find_inline_layout_embedded_boxes_recursive(
         nodes: &mut crate::NodeTree,
         parent_id: NodeId,
@@ -1047,10 +1054,10 @@ pub(crate) fn find_inline_layout_embedded_boxes(
 
                 match (display.outside(), display.inside()) {
                     (DisplayOutside::None, DisplayInside::None) => {
-                        node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                        lose_box(node);
                     }
                     (DisplayOutside::None, DisplayInside::Contents) => {
-                        node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                        lose_box(node);
                         iter_children_and_pseudos!(nodes[node_id], |child_id| {
                             find_inline_layout_embedded_boxes_recursive(
                                 nodes,
@@ -1066,9 +1073,9 @@ pub(crate) fn find_inline_layout_embedded_boxes(
                         if is_inline_box_element(tag_name) {
                             layout_children.push(node_id);
                         } else if *tag_name == local_name!("br") {
-                            node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                            lose_box(node);
                         } else {
-                            node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                            lose_box(node);
                             iter_children_and_pseudos!(nodes[node_id], |child_id| {
                                 find_inline_layout_embedded_boxes_recursive(
                                     nodes,
