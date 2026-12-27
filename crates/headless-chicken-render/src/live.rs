@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use blitz_dom::{
@@ -40,6 +40,7 @@ type Job = Box<dyn FnOnce(&mut Copy) + Send>;
 /// The layout of a page that is still changing.
 pub struct LiveLayout {
     jobs: Option<Sender<Job>>,
+    crashed: bool,
 }
 
 impl LiveLayout {
@@ -60,6 +61,7 @@ impl LiveLayout {
         });
         Self {
             jobs: started.is_ok().then_some(jobs),
+            crashed: false,
         }
     }
 
@@ -75,14 +77,20 @@ impl LiveLayout {
             // Fails when nobody waits for the answer any more.
             let _ = answer.send(job(copy));
         });
-        let sent = self.jobs.as_ref()?.send(job);
-        let result = sent
-            .ok()
-            .and_then(|()| answered.recv_timeout(patience).ok());
-        if result.is_none() {
+        let result = match self.jobs.as_ref()?.send(job) {
+            Ok(()) => answered.recv_timeout(patience),
+            Err(_) => Err(RecvTimeoutError::Disconnected),
+        };
+        if let Err(why) = result {
             self.jobs = None;
+            self.crashed = why == RecvTimeoutError::Disconnected;
         }
-        result
+        result.ok()
+    }
+
+    /// Whether it failed on the page, and was not just too slow for it.
+    pub fn crashed(&self) -> bool {
+        self.crashed
     }
 
     /// Whether it still answers.

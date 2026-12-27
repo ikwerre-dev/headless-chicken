@@ -2885,3 +2885,81 @@ fn media_have_tracks_and_drawings_have_classes() {
         ]
     );
 }
+
+/// Pages whose layout fails when it hears of a change, `failures` times.
+struct FailingLayouts {
+    failures: usize,
+    made: Rc<Cell<usize>>,
+}
+
+struct OneLayout {
+    fails: bool,
+    crashed: bool,
+}
+
+impl ResourceLoader for FailingLayouts {
+    fn load(&mut self, _: &Url) -> Result<(u16, String), String> {
+        Err("no network".into())
+    }
+
+    fn layout(&mut self, _: Viewport) -> Option<Box<dyn PageLayout>> {
+        self.made.set(self.made.get() + 1);
+        Some(Box::new(OneLayout {
+            fails: self.made.get() <= self.failures,
+            crashed: false,
+        }))
+    }
+}
+
+impl PageLayout for OneLayout {
+    fn apply(&mut self, changes: Vec<Change>, _: Duration) -> bool {
+        // Each has to hear of the whole document.
+        assert!(
+            changes
+                .iter()
+                .any(|c| matches!(c, Change::Element { name, .. } if name == "body"))
+        );
+        self.crashed = self.fails;
+        false
+    }
+    fn load(&mut self, _: Duration) {}
+    fn crashed(&self) -> bool {
+        self.crashed
+    }
+    fn geometry(&mut self, _: NodeId, _: Duration) -> Option<Geometry> {
+        (!self.crashed).then(|| Geometry {
+            bounds: [0.0, 0.0, 10.0, 20.0],
+            ..Geometry::default()
+        })
+    }
+    fn style(&mut self, _: NodeId, _: String, _: Duration) -> Option<String> {
+        None
+    }
+    fn element_at(&mut self, _: f64, _: f64, _: Duration) -> Option<NodeId> {
+        None
+    }
+    fn scroll(&mut self, _: NodeId, _: f64, _: f64, _: Duration) {}
+    fn supports(&mut self, _: String, _: Duration) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_layout_that_fails_is_made_again_but_not_forever() {
+    for (failures, height, layouts) in [
+        (0, "20", 1),
+        (2, "20", 3),
+        (99, "0", 1 + MAX_LAYOUTS as usize),
+    ] {
+        let made = Rc::new(Cell::new(0));
+        let loader = FailingLayouts {
+            failures,
+            made: made.clone(),
+        };
+        let html = "<body><p>x</p><script>const h = () => document.querySelector('p').getBoundingClientRect().height; h(); console.log(h())</script>";
+        let (_, report) = run_with(html, Box::new(loader), &JsConfig::default());
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.console[0].text, height, "{failures} failures");
+        assert_eq!(made.get(), layouts, "{failures} failures");
+    }
+}
