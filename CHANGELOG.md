@@ -224,6 +224,10 @@ All notable changes to this project are documented here. The format follows
 - Text that needs a fallback font, such as Thai or Chinese, could look a little
   different from one screenshot to the next.
 
+- The layout of a page failed when a script put a part of something it had
+  removed back into the page, as on Greenhouse job pages. Nothing had a size
+  from then on, so Puppeteer and Playwright waited in vain to click. A layout
+  that fails is now also made again, up to three times.
 - `js.errors` gives the reason and place when a promise job fails, instead of
   only saying that one did.
 - Pages stopped at `console.assert`, `group`, `count`, `time` and other methods

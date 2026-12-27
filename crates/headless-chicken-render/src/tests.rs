@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use headless_chicken_dom::{Document, Limits};
+
 use super::*;
 
 const PAGE: &str = r#"<!doctype html><html><head><style>
@@ -609,4 +611,38 @@ fn table_cells_that_share_a_style_keep_their_places() {
         let seen = [25, 75, 125].map(|x| pixel(&rgb, w, x, y));
         assert_eq!(seen, row, "row at {y}");
     }
+}
+
+const SECONDS: Duration = Duration::from_secs(10);
+
+/// A layout that knows nothing of the document yet.
+fn follow(doc: &mut Document) -> LiveLayout {
+    doc.watch(Limits {
+        nodes: 10_000,
+        depth: 100,
+        text: 1 << 20,
+    });
+    let mut live = LiveLayout::new(None, &RenderOptions::default());
+    live.apply(doc.take_changes(), SECONDS);
+    live
+}
+
+#[test]
+fn parts_of_what_was_removed_can_come_back() {
+    let html = "<body><div id=a>hello<i>x</i></div><p id=b></p>";
+    let mut doc = Document::parse(html, None);
+    let mut live = follow(&mut doc);
+    let (a, b) = (
+        doc.element_by_id("a").unwrap(),
+        doc.element_by_id("b").unwrap(),
+    );
+    assert_eq!(live.geometry(b, SECONDS).unwrap().bounds[3], 0.0);
+    let parts = doc.children(a);
+    doc.detach(a);
+    for part in parts {
+        doc.append_child(b, part);
+    }
+    live.apply(doc.take_changes(), SECONDS);
+    assert!(!live.crashed());
+    assert!(live.geometry(b, SECONDS).unwrap().bounds[3] > 0.0);
 }

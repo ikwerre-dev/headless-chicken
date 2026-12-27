@@ -221,9 +221,12 @@ impl Copy {
             match change {
                 Change::Remove(id) => {
                     if let Some(id) = boxes.remove(&id) {
-                        let nodes = &mut self.nodes;
+                        // With everything in it, as a script may put parts
+                        // of it back, which are new then.
                         edit.remove_and_drop_node_with(id, &mut |gone| {
-                            nodes.remove(&gone);
+                            if let Some(id) = self.nodes.remove(&gone) {
+                                boxes.remove(&id);
+                            }
                         });
                     }
                 }
@@ -291,10 +294,6 @@ impl Copy {
             }
         }
         drop(edit);
-        // Removed subtrees leave entries behind.
-        if boxes.len() > 2 * self.nodes.len() {
-            boxes.retain(|id, known| self.nodes.get(known) == Some(id));
-        }
         self.boxes = boxes;
     }
 
