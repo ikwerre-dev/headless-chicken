@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use blitz_dom::{
@@ -40,6 +40,7 @@ type Job = Box<dyn FnOnce(&mut Copy) + Send>;
 /// The layout of a page that is still changing.
 pub struct LiveLayout {
     jobs: Option<Sender<Job>>,
+    crashed: bool,
 }
 
 impl LiveLayout {
@@ -60,6 +61,7 @@ impl LiveLayout {
         });
         Self {
             jobs: started.is_ok().then_some(jobs),
+            crashed: false,
         }
     }
 
@@ -75,14 +77,20 @@ impl LiveLayout {
             // Fails when nobody waits for the answer any more.
             let _ = answer.send(job(copy));
         });
-        let sent = self.jobs.as_ref()?.send(job);
-        let result = sent
-            .ok()
-            .and_then(|()| answered.recv_timeout(patience).ok());
-        if result.is_none() {
+        let result = match self.jobs.as_ref()?.send(job) {
+            Ok(()) => answered.recv_timeout(patience),
+            Err(_) => Err(RecvTimeoutError::Disconnected),
+        };
+        if let Err(why) = result {
             self.jobs = None;
+            self.crashed = why == RecvTimeoutError::Disconnected;
         }
-        result
+        result.ok()
+    }
+
+    /// Whether it failed on the page, and was not just too slow for it.
+    pub fn crashed(&self) -> bool {
+        self.crashed
     }
 
     /// Whether it still answers.
@@ -213,9 +221,12 @@ impl Copy {
             match change {
                 Change::Remove(id) => {
                     if let Some(id) = boxes.remove(&id) {
-                        let nodes = &mut self.nodes;
+                        // With everything in it, as a script may put parts
+                        // of it back, which are new then.
                         edit.remove_and_drop_node_with(id, &mut |gone| {
-                            nodes.remove(&gone);
+                            if let Some(id) = self.nodes.remove(&gone) {
+                                boxes.remove(&id);
+                            }
                         });
                     }
                 }
@@ -283,10 +294,6 @@ impl Copy {
             }
         }
         drop(edit);
-        // Removed subtrees leave entries behind.
-        if boxes.len() > 2 * self.nodes.len() {
-            boxes.retain(|id, known| self.nodes.get(known) == Some(id));
-        }
         self.boxes = boxes;
     }
 
@@ -373,6 +380,9 @@ impl Copy {
                 [0.0, 0.0, size[0], size[1]],
                 [at.x, at.y, width.max(size[0]), height.max(size[1])],
             )
+        } else if node.is_non_atomic_inline() {
+            // It has no box of its own, only one it may have had before.
+            Default::default()
         } else {
             let at = node.scroll_offset();
             (

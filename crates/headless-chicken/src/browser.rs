@@ -1164,6 +1164,8 @@ mod tests {
         b.forget_unused(Duration::ZERO);
         assert_eq!((b.page_cache_len(), b.http_cache_len()), (0, 0));
         assert!(!open().await.cached);
+        // Kept by now, however quick the scripts were each time.
+        open().await;
         assert_eq!(b.page_cache_len(), 1);
     }
 

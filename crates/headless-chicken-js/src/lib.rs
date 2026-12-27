@@ -224,6 +224,11 @@ pub trait PageLayout {
     fn apply(&mut self, changes: Vec<Change>, patience: Duration) -> bool;
     /// Loads the stylesheets the page needs now.
     fn load(&mut self, patience: Duration);
+    /// Whether it failed on the page and has no more answers. A new one may
+    /// do better.
+    fn crashed(&self) -> bool {
+        false
+    }
     /// Where an element is, if it has a box.
     fn geometry(&mut self, id: NodeId, patience: Duration) -> Option<Geometry>;
     /// The value of a CSS property as `getComputedStyle` gives it.
@@ -416,6 +421,9 @@ pub(crate) const MAX_WASM: usize = 64 << 20;
 
 /// Elements whose ids scripts can use as variables.
 const MAX_NAMES: usize = 1000;
+
+/// How often a layout that failed is made again.
+const MAX_LAYOUTS: u32 = 3;
 
 /// Images scripts can load on one page.
 const MAX_IMAGES: usize = 200;
@@ -612,6 +620,8 @@ pub(crate) struct State {
     rejections: Rc<Cell<bool>>,
     /// Made when a script first needs it; `Some(None)` if there is none.
     layout: Option<Option<Box<dyn PageLayout>>>,
+    /// How often it may be made again after it failed.
+    layouts_left: u32,
     /// Like `layout`.
     painter: Option<Option<Box<dyn Painter>>>,
     /// WebAssembly modules.
@@ -708,6 +718,7 @@ impl State {
             fetched: VecDeque::new(),
             rejections: Rc::new(Cell::new(false)),
             layout: None,
+            layouts_left: MAX_LAYOUTS,
             painter: None,
             wasm: HashMap::new(),
             realms_wanted: 0,
@@ -752,19 +763,27 @@ impl State {
         &mut self,
         ask: impl FnOnce(&mut dyn PageLayout, Duration) -> T,
     ) -> Option<T> {
-        if self.layout.is_none() {
-            let made = self.loader.layout(self.viewport);
-            if made.is_some() {
-                self.doc.watch(LAID_OUT);
+        let mut layout = loop {
+            if self.layout.is_none() {
+                let made = self.loader.layout(self.viewport);
+                if made.is_some() {
+                    self.doc.watch(LAID_OUT);
+                }
+                self.layout = Some(made);
             }
-            self.layout = Some(made);
-        }
-        let mut layout = self.layout.take().flatten()?;
-        let changes = self.doc.take_changes();
-        if !changes.is_empty() && layout.apply(changes, self.time_left()) {
-            let patience = self.network_left.min(LAYOUT_PATIENCE);
-            self.off_the_clock(|_| layout.load(patience));
-        }
+            let mut layout = self.layout.take().flatten()?;
+            let changes = self.doc.take_changes();
+            if !changes.is_empty() && layout.apply(changes, self.time_left()) {
+                let patience = self.network_left.min(LAYOUT_PATIENCE);
+                self.off_the_clock(|_| layout.load(patience));
+            }
+            if !layout.crashed() || self.layouts_left == 0 {
+                break layout;
+            }
+            // Without a layout nothing on the page has a size, so whoever
+            // waits to click something would wait in vain.
+            self.layouts_left -= 1;
+        };
         let answer = ask(&mut *layout, self.time_left());
         self.layout = Some(Some(layout));
         Some(answer)

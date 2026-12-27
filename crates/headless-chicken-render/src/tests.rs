@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use headless_chicken_dom::{Document, Limits};
+
 use super::*;
 
 const PAGE: &str = r#"<!doctype html><html><head><style>
@@ -608,5 +610,104 @@ fn table_cells_that_share_a_style_keep_their_places() {
     for (y, row) in (25..).step_by(50).zip(rows) {
         let seen = [25, 75, 125].map(|x| pixel(&rgb, w, x, y));
         assert_eq!(seen, row, "row at {y}");
+    }
+}
+
+const SECONDS: Duration = Duration::from_secs(10);
+
+/// A layout that knows nothing of the document yet.
+fn follow(doc: &mut Document) -> LiveLayout {
+    doc.watch(Limits {
+        nodes: 10_000,
+        depth: 100,
+        text: 1 << 20,
+    });
+    let mut live = LiveLayout::new(None, &RenderOptions::default());
+    live.apply(doc.take_changes(), SECONDS);
+    live
+}
+
+#[test]
+fn parts_of_what_was_removed_can_come_back() {
+    let html = "<body><div id=a>hello<i>x</i></div><p id=b></p>";
+    let mut doc = Document::parse(html, None);
+    let mut live = follow(&mut doc);
+    let (a, b) = (
+        doc.element_by_id("a").unwrap(),
+        doc.element_by_id("b").unwrap(),
+    );
+    assert_eq!(live.geometry(b, SECONDS).unwrap().bounds[3], 0.0);
+    let parts = doc.children(a);
+    doc.detach(a);
+    for part in parts {
+        doc.append_child(b, part);
+    }
+    live.apply(doc.take_changes(), SECONDS);
+    assert!(!live.crashed());
+    assert!(live.geometry(b, SECONDS).unwrap().bounds[3] > 0.0);
+}
+
+#[test]
+fn a_layout_that_follows_is_like_one_made_anew() {
+    let seeds = std::env::var("SEEDS").map_or(8, |n| n.parse().unwrap());
+    (0..seeds).for_each(change_at_random);
+}
+
+fn change_at_random(mut seed: u32) {
+    let start = seed;
+    let mut pick = move |count: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as usize % count
+    };
+    let html = "<style>.w{width:90px}.f{display:flex}</style><body><div></div>";
+    let mut doc = Document::parse(html, None);
+    let body = doc.special_element("body").unwrap();
+    let mut live = follow(&mut doc);
+    // All that was ever made, in the document or not.
+    let mut nodes = vec![body];
+    // Tables with loose text in them, and what was in a flex container that
+    // no longer is one, are not always laid out right. They must not fail.
+    let compared = start % 2 == 0;
+    let (odd, flex) = if compared {
+        ("div", "w")
+    } else {
+        ("table", "f")
+    };
+    let tags = ["div", "p", "span", "ul", "li", odd, "b"];
+    for round in 0..150 {
+        for _ in 0..=pick(6) {
+            let node = nodes[pick(nodes.len())];
+            let text = doc.tag_name(node).is_none();
+            match pick(7) {
+                0 if nodes.len() < 60 => nodes.push(doc.create_element(tags[pick(tags.len())])),
+                1 if nodes.len() < 60 => nodes.push(doc.create_text("some words")),
+                2 if node != body => doc.detach(node),
+                3 if text => doc.set_text_content(node, &"word ".repeat(pick(9))),
+                4 if !text => doc.set_attribute(node, "class", ["w", flex, ""][pick(3)]),
+                _ => {
+                    let parent = nodes[pick(nodes.len())];
+                    if node != body
+                        && doc.tag_name(parent).is_some()
+                        && !doc.is_inclusive_descendant(parent, node)
+                    {
+                        let before = doc.children(parent);
+                        let before = before.get(pick(before.len() + 1)).copied();
+                        doc.insert_before(parent, node, before.filter(|&b| b != node));
+                    }
+                }
+            }
+        }
+        live.apply(doc.take_changes(), SECONDS);
+        assert!(!live.crashed(), "seed {start}, round {round}");
+        live.geometry(body, SECONDS);
+        assert!(!live.crashed(), "seed {start}, round {round}");
+        if compared && round % 5 == 0 {
+            let mut copy = doc.clone();
+            let mut fresh = follow(&mut copy);
+            for &node in &nodes {
+                let [now, anew] = [&mut live, &mut fresh].map(|l| l.geometry(node, SECONDS));
+                assert_eq!(now, anew, "seed {start}, round {round}: {}", doc.to_html());
+            }
+        }
     }
 }

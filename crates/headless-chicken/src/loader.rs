@@ -457,6 +457,10 @@ impl PageLayout for NetLayout {
         !self.wanted.is_empty()
     }
 
+    fn crashed(&self) -> bool {
+        self.layout.crashed()
+    }
+
     fn load(&mut self, patience: Duration) {
         let until = Instant::now() + patience;
         for _ in 0..MAX_IMPORT_DEPTH {

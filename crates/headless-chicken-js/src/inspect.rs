@@ -351,6 +351,7 @@ impl JsPage {
             inspection.renewed.set(Instant::now());
             st.loads_left = self.config.max_loads;
             st.images_left = crate::MAX_IMAGES;
+            st.layouts_left = crate::MAX_LAYOUTS;
             st.loader.renew();
         }
     }
