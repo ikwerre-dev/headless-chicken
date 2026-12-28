@@ -41,6 +41,9 @@ pub struct ServerOptions {
     /// Also serve the files in this directory as a website, with the API
     /// under `/api` as the demo expects.
     pub web_dir: Option<PathBuf>,
+    /// Only answer requests with this in `Authorization: Bearer …`, except
+    /// for `/health` and the website.
+    pub token: Option<String>,
 }
 
 struct Client {
@@ -235,7 +238,10 @@ impl Limiter {
 
     fn client(&self, headers: &HeaderMap, extensions: &Extensions) -> ClientAddr {
         let named = || {
-            let value = headers.get(self.client_ip_header.as_ref()?)?;
+            let value = headers
+                .get_all(self.client_ip_header.as_ref()?)
+                .iter()
+                .next_back()?;
             value.to_str().ok()?.trim().parse().ok()
         };
         let forwarded = || {

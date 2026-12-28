@@ -1,0 +1,213 @@
+[
+ {
+  "name": "One page",
+  "what": "Start, open one page, print its text, exit.",
+  "tests": [
+   {
+    "name": "Plain page",
+    "time": [
+     4.18,
+     4.14
+    ],
+    "memory": [
+     3.66,
+     3.63
+    ]
+   },
+   {
+    "name": "Small app",
+    "time": [
+     5.26,
+     4.85
+    ],
+    "memory": [
+     4.84,
+     4.89
+    ]
+   },
+   {
+    "name": "React app",
+    "time": [
+     20.3,
+     19.2
+    ],
+    "memory": [
+     11.0,
+     11.3
+    ]
+   },
+   {
+    "name": "Heavy scripts",
+    "time": [
+     65.3,
+     82.9
+    ],
+    "memory": [
+     13.1,
+     12.6
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Many pages",
+  "what": "One command that opens many different pages, ten at a time.",
+  "tests": [
+   {
+    "name": "200 plain pages",
+    "time": [
+     42.5,
+     41.9
+    ],
+    "memory": [
+     19.9,
+     47.1
+    ]
+   },
+   {
+    "name": "200 small apps",
+    "time": [
+     46.6,
+     51.6
+    ],
+    "memory": [
+     26.8,
+     71.9
+    ]
+   },
+   {
+    "name": "60 React apps",
+    "time": [
+     144.0,
+     165.0
+    ],
+    "memory": [
+     83.0,
+     160.0
+    ]
+   },
+   {
+    "name": "30 heavy pages",
+    "time": [
+     342.0,
+     404.0
+    ],
+    "memory": [
+     99.7,
+     246.0
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Busy server",
+  "what": "Sixteen clients keep asking a running server for new pages. Time is for 1,000 pages.",
+  "tests": [
+   {
+    "name": "Plain pages",
+    "time": [
+     87.0,
+     163.0
+    ],
+    "memory": [
+     22.4,
+     36.4
+    ]
+   },
+   {
+    "name": "Small apps",
+    "time": [
+     218.0,
+     220.0
+    ],
+    "memory": [
+     62.9,
+     58.7
+    ]
+   },
+   {
+    "name": "React apps",
+    "time": [
+     2310.0,
+     2870.0
+    ],
+    "memory": [
+     152.0,
+     139.0
+    ]
+   },
+   {
+    "name": "Heavy scripts",
+    "time": [
+     11900.0,
+     16000.0
+    ],
+    "memory": [
+     396.0,
+     1610.0
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Screenshots",
+  "what": "Start, open one page, save a 1280×800 picture, exit.",
+  "tests": [
+   {
+    "name": "Plain page",
+    "time": [
+     13.8,
+     13.3
+    ],
+    "memory": [
+     16.6,
+     17.7
+    ]
+   },
+   {
+    "name": "Styled page",
+    "time": [
+     9.63,
+     18.3
+    ],
+    "memory": [
+     16.3,
+     21.8
+    ]
+   },
+   {
+    "name": "React app",
+    "time": [
+     27.2,
+     27.5
+    ],
+    "memory": [
+     22.2,
+     23.1
+    ]
+   },
+   {
+    "name": "Whole page, top to bottom",
+    "time": [
+     32.8,
+     27.6
+    ],
+    "memory": [
+     24.8,
+     45.7
+    ]
+   },
+   {
+    "name": "Table with 12,000 rows",
+    "time": [
+     243.0,
+     148.0
+    ],
+    "memory": [
+     252.0,
+     131.0
+    ]
+   }
+  ]
+ }
+]

@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use headless_chicken_dom::{Document, Limits};
+
 use super::*;
 
 const PAGE: &str = r#"<!doctype html><html><head><style>
@@ -323,4 +325,389 @@ fn files_that_unpack_to_too_much_are_refused() {
     assert!(limits::admit(&font, &mut left));
     assert!(!limits::admit(b"\x1f\x8b...", &mut left), "compressed SVG");
     assert!(limits::admit(b"body{color:red}", &mut left));
+}
+
+const BLUE_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+
+#[test]
+fn files_embedded_in_the_page_are_drawn() {
+    let svg = |color: &str| {
+        format!(
+            "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='50'%3E\
+             %3Crect width='50' height='50' fill='{color}'/%3E%3C/svg%3E"
+        )
+    };
+    // A 1x1 blue PNG, a red SVG, and a style sheet with a green background.
+    let page = format!(
+        r#"<link rel=stylesheet href="data:text/css,body%7Bmargin:0%7D%23c%7Bbackground:url(%22{}%22)%7D">
+        <style>img,div {{ display: block; width: 50px; height: 50px }}</style>
+        <img src="data:image/png;base64,{BLUE_PNG}"><img src="{}"><div id=c></div>"#,
+        svg("lime").replace('%', "%25").replace('#', "%23"),
+        svg("red"),
+    );
+    let options = RenderOptions {
+        width: 100,
+        height: 200,
+        max_resources: 0,
+        ..Default::default()
+    };
+    let shot = screenshot(&page, None, &Offline, &options).unwrap();
+    let (w, _, rgb) = decode(&shot.png);
+    assert_eq!(pixel(&rgb, w, 25, 25), [0, 0, 255], "PNG");
+    assert_eq!(pixel(&rgb, w, 25, 75), [255, 0, 0], "SVG");
+    assert_eq!(pixel(&rgb, w, 25, 125), [0, 255, 0], "background");
+    assert_eq!((shot.resources_loaded, shot.resources_failed), (0, 0));
+}
+
+#[test]
+fn background_images_are_downloaded_and_drawn() {
+    struct Files;
+    impl ResourceFetcher for Files {
+        fn fetch(&self, urls: &[Url]) -> Vec<Result<Vec<u8>, String>> {
+            let file = |url: &Url| match url.path() {
+                "/a.css" => b"body{margin:0} #c{height:50px;background:url(b.png)}".to_vec(),
+                _ => embedded(&Url::parse(&format!("data:;base64,{BLUE_PNG}")).unwrap()).unwrap(),
+            };
+            urls.iter().map(|url| Ok(file(url))).collect()
+        }
+    }
+    let base = Url::parse("https://headless-chicken.test/").unwrap();
+    let page = "<link rel=stylesheet href=a.css><div id=c></div>";
+    let options = RenderOptions {
+        width: 100,
+        height: 100,
+        ..Default::default()
+    };
+    let shot = screenshot(page, Some(&base), &Files, &options).unwrap();
+    let (w, _, rgb) = decode(&shot.png);
+    assert_eq!(pixel(&rgb, w, 50, 25), [0, 0, 255]);
+    assert_eq!(pixel(&rgb, w, 50, 75), [255, 255, 255]);
+    assert_eq!((shot.resources_loaded, shot.resources_failed), (2, 0));
+}
+
+#[test]
+fn fixed_boxes_are_drawn_once_where_they_belong() {
+    let html = r#"<style>body { margin: 0; height: 3000px }
+        div { position: fixed; left: 0; width: 100px; height: 40px }
+        #top { top: 0; background: #f00 } #low { bottom: 0; background: #00f }
+        p { position: absolute; top: 600px; left: 200px; width: 50px; height: 20px; background: #0f0; margin: 0 }
+        </style><div id=top></div><div id=low></div><p></p>"#;
+    let shot = screenshot(html, None, &Offline, &RenderOptions::default()).unwrap();
+    let (w, _, rgb) = decode(&shot.png);
+    let white = [255; 3];
+    assert_eq!(pixel(&rgb, w, 50, 20), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 50, STRIP_HEIGHT_DEVICE + 20), white);
+    assert_eq!(pixel(&rgb, w, 50, 780), [0, 0, 255]);
+    assert_eq!(pixel(&rgb, w, 50, 750), white);
+    assert_eq!(pixel(&rgb, w, 220, 610), [0, 255, 0]);
+    assert_eq!(pixel(&rgb, w, 220, 590), white);
+}
+
+#[test]
+fn content_that_fades_in_is_drawn() {
+    let html = "<style>body { margin: 0 } @keyframes in { from { opacity: 0 } }
+        div { height: 50px; background: #f00; animation: in .4s 1s both }</style><div></div>";
+    let shot = screenshot(html, None, &Offline, &RenderOptions::default()).unwrap();
+    let (w, _, rgb) = decode(&shot.png);
+    assert_eq!(pixel(&rgb, w, 50, 20), [255, 0, 0]);
+}
+
+fn as_pdf(html: &str, options: &PdfOptions) -> Pdf {
+    let base = Url::parse("https://headless-chicken.test/a").unwrap();
+    pdf(html, Some(&base), &Offline, options).unwrap()
+}
+
+/// The parts of a document, with what is packed in them unpacked.
+fn unpacked(document: &[u8]) -> String {
+    use std::io::Read;
+    let find = |from: usize, what: &[u8]| {
+        document[from..]
+            .windows(what.len())
+            .position(|w| w == what)
+            .map(|at| from + at)
+    };
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(start) = find(at, b"stream\n") {
+        out.push_str(&String::from_utf8_lossy(&document[at..start]));
+        out.push('\n');
+        let end = find(start, b"\nendstream").unwrap();
+        let mut plain = Vec::new();
+        let mut packed = flate2::read::ZlibDecoder::new(&document[start + 7..end]);
+        if packed.read_to_end(&mut plain).is_ok() {
+            out.push_str(&String::from_utf8_lossy(&plain));
+        }
+        at = end + 10;
+    }
+    out + &String::from_utf8_lossy(&document[at..])
+}
+
+#[test]
+fn pdf_has_text_links_and_headings() {
+    let html = "<title>Eggs (all)</title><h1>Brown</h1><p>text</p><h2>Big</h2>
+        <a href='/b(1)'>link</a><a href='javascript:x'>no</a>";
+    let made = as_pdf(html, &PdfOptions::default());
+    assert_eq!(made.pages, 1);
+    assert!(made.bytes.starts_with(b"%PDF-1.7\n") && made.bytes.ends_with(b"%%EOF\n"));
+    let parts = unpacked(&made.bytes);
+    // The title and headings as UTF-16.
+    let wide = |text: &str| text.bytes().map(|b| format!("{b:04X}")).collect::<String>();
+    assert!(parts.contains(&format!("/Title <FEFF{}>/Producer", wide("Eggs (all)"))));
+    assert!(parts.contains(&format!("/Title <FEFF{}>/Parent", wide("Brown"))));
+    assert!(parts.contains(&format!("/Title <FEFF{}>/Parent", wide("Big"))));
+    assert!(parts.contains("/URI(https://headless-chicken.test/b%281%29)"));
+    assert_eq!(parts.matches("/Subtype/Link").count(), 1);
+    assert!(parts.contains("/MediaBox[0 0 595.276 841.89]"));
+}
+
+#[test]
+fn pdf_breaks_pages_between_boxes() {
+    let row = "<div style='height:100px;background:red'></div>";
+    let html = format!("<body style='margin:0'>{}", row.repeat(25));
+    let options = PdfOptions {
+        margin: 0.0,
+        ..PdfOptions::default()
+    };
+    // A page has room for 1122 pixels: 11 boxes and a part of the next.
+    let made = as_pdf(&html, &options);
+    assert_eq!(made.pages, 3);
+    let parts = unpacked(&made.bytes);
+    assert!(parts.contains("0 1100 m\n794 1100 l\n794 2200 l\n0 2200 l\n"));
+    // Each box is on one page only: 11, 11 and 3.
+    assert_eq!(parts.matches("\nf\n").count(), 25);
+    let wide = PdfOptions {
+        landscape: true,
+        width: Some(1588),
+        ..options
+    };
+    assert_eq!(as_pdf(&html, &wide).pages, 3);
+}
+
+#[test]
+fn pdf_draws_everything_pages_have() {
+    let html = "<body style='margin:0'><style>div{height:40px;width:90px}</style>
+        <div style='background:linear-gradient(90deg,red,rgba(0,0,255,0))'></div>
+        <div style='background:repeating-linear-gradient(90deg,red 0 5px,blue 5px 10px)'></div>
+        <div style='background:radial-gradient(red,blue)'></div>
+        <div style='background:conic-gradient(red,blue)'></div>
+        <div style='box-shadow:0 0 10px red'></div>
+        <div style='box-shadow:inset 0 0 10px red;border-radius:9px'></div>
+        <div style='opacity:.5;background:red'>a<b>b</b></div>
+        <div style='filter:blur(3px);background:red'></div>
+        <div style='mix-blend-mode:multiply;border:3px dashed blue'></div>
+        <svg width=20 height=20><circle r=9 cx=9 cy=9 stroke=red stroke-width=2 /></svg>";
+    let made = as_pdf(html, &PdfOptions::default());
+    let parts = unpacked(&made.bytes);
+    for part in [
+        "/ShadingType 2",
+        "/ShadingType 3",
+        "/S/Luminosity/G",
+        "/ca 0.5",
+        "/BM/Multiply",
+        "/Subtype/Image",
+    ] {
+        assert!(parts.contains(part), "{part}");
+    }
+    // Every state that is kept is restored.
+    let count = |op: &str| parts.lines().filter(|line| *line == op).count();
+    assert_eq!(count("q"), count("Q"));
+}
+
+#[test]
+fn pdf_length_is_limited() {
+    let html = "<div style='height:9000000px'></div>";
+    assert_eq!(as_pdf(html, &PdfOptions::default()).pages, 300);
+    let slip = PdfOptions {
+        size: Some([25.4, 50.8]),
+        ..PdfOptions::default()
+    };
+    let slip = unpacked(&as_pdf("x", &slip).bytes);
+    assert!(slip.contains("/MediaBox[0 0 72 144]"), "{slip}");
+    let odd = PdfOptions {
+        size: Some([0.0, 1e300]),
+        margin: f64::MAX,
+        width: Some(0),
+        ..PdfOptions::default()
+    };
+    assert_eq!(as_pdf("x", &odd).pages, 1);
+}
+
+#[test]
+fn jpegs_are_smaller_pictures() {
+    let options: RenderOptions =
+        serde_json::from_str(r#"{"width":64,"height":64,"format":"jpeg","quality":60}"#).unwrap();
+    let html = "<body style='margin:0;background:#c80000'>";
+    let shot = screenshot(html, None, &Offline, &options).unwrap();
+    let picture = image::load_from_memory_with_format(&shot.png, image::ImageFormat::Jpeg)
+        .unwrap()
+        .to_rgb8();
+    assert_eq!(picture.dimensions(), (64, 64));
+    let [r, g, b] = picture.get_pixel(30, 30).0;
+    assert!(r.abs_diff(200) < 4 && g < 4 && b < 4, "{r} {g} {b}");
+    let huge = RenderOptions {
+        width: 9_000,
+        height: 9_000,
+        ..options
+    };
+    assert!(matches!(
+        screenshot(html, None, &Offline, &huge),
+        Err(RenderError::InvalidSize { .. })
+    ));
+}
+
+#[test]
+fn a_closed_select_shows_its_choice() {
+    let width = |options: &str| {
+        let html =
+            format!("<style>body{{margin:0;background:#fff}}</style><select>{options}</select>");
+        let shot = screenshot(&html, None, &Offline, &RenderOptions::default()).unwrap();
+        let mut painter = Painter::new();
+        let (id, _, _) = painter.decode(shot.png).unwrap();
+        let pixels = painter.read(id, 0, 3, 400, 12).unwrap();
+        pixels.chunks_exact(4).filter(|p| p[0] < 100).count()
+    };
+    let empty = width("");
+    assert!(width("<option>Red</option><option>Blue</option>") > empty + 20);
+    assert!(
+        width("<option>i</option><option selected>MMMMMM</option>") > width("<option>i</option>")
+    );
+}
+
+#[test]
+fn long_and_deep_pages_are_laid_out_on_several_threads() {
+    // More than `LONG_PAGE`, with text as deep as documents can be.
+    let deep = format!("{}deep{}", "<span>".repeat(500), "</span>".repeat(500));
+    let row = format!("<p>{deep}</p>");
+    let html = format!(
+        "<body style='margin:0'>{}",
+        row.repeat(LONG_PAGE / row.len() + 1)
+    );
+    let shot = screenshot(&html, None, &Offline, &RenderOptions::default()).unwrap();
+    let (w, _, rgb) = decode(&shot.png);
+    assert!((0..60).any(|x| (0..60).any(|y| pixel(&rgb, w, x, y)[0] < 100)));
+
+    let mut live = LiveLayout::new(None, &RenderOptions::default());
+    assert!(
+        live.ask(Duration::from_secs(5), |_| panic!("on purpose"))
+            .is_none_or(|()| false)
+    );
+    assert!(live.ask(Duration::from_secs(5), |_| ()).is_none());
+}
+
+#[test]
+fn table_cells_that_share_a_style_keep_their_places() {
+    let html = r#"<!doctype html><style>body{margin:0} table{border-spacing:0} td{padding:0;width:50px} tr{height:50px}
+.r{background:rgb(255,0,0)} .g{background:rgb(0,255,0)} .b{background:rgb(0,0,255)}</style>
+<table><tr><td class=r><td class=g rowspan=2><td class=r><tr><td class=b><td class=b><tr><td class=g colspan=2><td class=r></table>"#;
+    let options = RenderOptions {
+        width: 200,
+        height: 200,
+        ..Default::default()
+    };
+    let (w, _, rgb) = decode(&screenshot(html, None, &Offline, &options).unwrap().png);
+    let (r, g, b) = ([255, 0, 0], [0, 255, 0], [0, 0, 255]);
+    let rows = [[r, g, r], [b, g, b], [g, g, r]];
+    for (y, row) in (25..).step_by(50).zip(rows) {
+        let seen = [25, 75, 125].map(|x| pixel(&rgb, w, x, y));
+        assert_eq!(seen, row, "row at {y}");
+    }
+}
+
+const SECONDS: Duration = Duration::from_secs(10);
+
+/// A layout that knows nothing of the document yet.
+fn follow(doc: &mut Document) -> LiveLayout {
+    doc.watch(Limits {
+        nodes: 10_000,
+        depth: 100,
+        text: 1 << 20,
+    });
+    let mut live = LiveLayout::new(None, &RenderOptions::default());
+    live.apply(doc.take_changes(), SECONDS);
+    live
+}
+
+#[test]
+fn parts_of_what_was_removed_can_come_back() {
+    let html = "<body><div id=a>hello<i>x</i></div><p id=b></p>";
+    let mut doc = Document::parse(html, None);
+    let mut live = follow(&mut doc);
+    let (a, b) = (
+        doc.element_by_id("a").unwrap(),
+        doc.element_by_id("b").unwrap(),
+    );
+    assert_eq!(live.geometry(b, SECONDS).unwrap().bounds[3], 0.0);
+    let parts = doc.children(a);
+    doc.detach(a);
+    for part in parts {
+        doc.append_child(b, part);
+    }
+    live.apply(doc.take_changes(), SECONDS);
+    assert!(!live.crashed());
+    assert!(live.geometry(b, SECONDS).unwrap().bounds[3] > 0.0);
+}
+
+#[test]
+fn a_layout_that_follows_is_like_one_made_anew() {
+    let seeds = std::env::var("SEEDS").map_or(8, |n| n.parse().unwrap());
+    (0..seeds).for_each(change_at_random);
+}
+
+fn change_at_random(mut seed: u32) {
+    let start = seed;
+    let mut pick = move |count: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as usize % count
+    };
+    let html = "<style>.w{width:90px}.f{display:flex}</style><body><div></div>";
+    let mut doc = Document::parse(html, None);
+    let body = doc.special_element("body").unwrap();
+    let mut live = follow(&mut doc);
+    // All that was ever made, in the document or not.
+    let mut nodes = vec![body];
+    // Tables with loose text in them, and what was in a flex container that
+    // no longer is one, are not always laid out right. They must not fail.
+    let compared = start % 2 == 0;
+    let (odd, flex) = if compared {
+        ("div", "w")
+    } else {
+        ("table", "f")
+    };
+    let tags = ["div", "p", "span", "ul", "li", odd, "b"];
+    for round in 0..150 {
+        for _ in 0..=pick(6) {
+            let node = nodes[pick(nodes.len())];
+            let text = doc.tag_name(node).is_none();
+            match pick(7) {
+                0 if nodes.len() < 60 => nodes.push(doc.create_element(tags[pick(tags.len())])),
+                1 if nodes.len() < 60 => nodes.push(doc.create_text("some words")),
+                2 if node != body => doc.detach(node),
+                3 if text => doc.set_text_content(node, &"word ".repeat(pick(9))),
+                4 if !text => doc.set_attribute(node, "class", ["w", flex, ""][pick(3)]),
+                _ => {
+                    let parent = nodes[pick(nodes.len())];
+                    if node != body
+                        && doc.tag_name(parent).is_some()
+                        && !doc.is_inclusive_descendant(parent, node)
+                    {
+                        let before = doc.children(parent);
+                        let before = before.get(pick(before.len() + 1)).copied();
+                        doc.insert_before(parent, node, before.filter(|&b| b != node));
+                    }
+                }
+            }
+        }
+        live.apply(doc.take_changes(), SECONDS);
+        assert!(!live.crashed(), "seed {start}, round {round}");
+        live.geometry(body, SECONDS);
+        assert!(!live.crashed(), "seed {start}, round {round}");
+        if compared && round % 5 == 0 {
+            let mut copy = doc.clone();
+            let mut fresh = follow(&mut copy);
+            for &node in &nodes {
+                let [now, anew] = [&mut live, &mut fresh].map(|l| l.geometry(node, SECONDS));
+                assert_eq!(now, anew, "seed {start}, round {round}: {}", doc.to_html());
+            }
+        }
+    }
 }

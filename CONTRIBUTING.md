@@ -25,7 +25,7 @@ for the frontend demo and benchmarks).
 ```bash
 git clone https://github.com/ikwerre-dev/headless-chicken.git
 cd headless-chicken
-make check        # fmt + clippy + tests, exactly what CI runs
+make check        # fmt + clippy + tests; CI also looks for vulnerable packages
 ```
 
 Useful targets:
@@ -85,7 +85,8 @@ These are enforced by review and, where possible, by lints in `Cargo.toml`.
 
 ### Safety and limits
 - `unsafe` is denied workspace-wide. The only exception is the audited
-  bytecode loader in `headless-chicken-js/src/prelude_cache.rs`. Adding another needs a
+  bytecode compiler and loader in
+  `headless-chicken-js/src/prelude_cache.rs`. Adding another needs a
   design discussion, a `SAFETY:` comment and a benchmark proving it is worth it.
 - Anything that consumes untrusted input has a limit: body size, timeouts,
   redirects, batch size, cache capacity. Unbounded growth is a bug.
