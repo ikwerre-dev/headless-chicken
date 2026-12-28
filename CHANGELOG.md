@@ -216,6 +216,12 @@ All notable changes to this project are documented here. The format follows
 - A `max-age` too large for a date made the request fail.
 
 ### Fixed
+- `headless-chicken serve` now reaps idle browser sessions in the background
+  even when no new session requests arrive, enforces per-client session
+  ownership on step and delete endpoints when `--rate-limit` is enabled, and
+  handles `SIGINT`/`SIGTERM` with a bounded (10s) graceful shutdown that closes
+  active `/v1/stream` views, drains stored sessions cleanly, and stops
+  immediately on a second `SIGINT` or `SIGTERM`.
 - Sites built with Vite, VitePress or Svelte could stay half empty. Links now
   have `relList`, and say when their file has loaded or failed, which also turns
   on stylesheets that wait for that. Texts and comments have `before`, `after`,
