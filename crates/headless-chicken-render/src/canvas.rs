@@ -738,7 +738,7 @@ impl Painter {
             out[target..target + len].copy_from_slice(&source[start..start + len]);
         }
         let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
-        let part = Pixmap::from_parts(out, w, h, about(ImageAlphaType::AlphaPremultiplied));
+        let part = pixmap(out, w, h, ImageAlphaType::AlphaPremultiplied)?;
         Some(part.take_rgba8(ImageAlphaType::Alpha))
     }
 
@@ -751,11 +751,10 @@ impl Painter {
         let (Ok(across), Ok(down)) = (u16::try_from(width), u16::try_from(rows)) else {
             return;
         };
-        if data.len() != usize::from(across) * usize::from(down) * 4 {
+        let Some(data) = pixmap(data, across, down, ImageAlphaType::Alpha) else {
             return;
-        }
-        let data = Pixmap::from_parts(data, across, down, about(ImageAlphaType::Alpha))
-            .take_rgba8(ImageAlphaType::AlphaPremultiplied);
+        };
+        let data = data.take_rgba8(ImageAlphaType::AlphaPremultiplied);
         let mut pixels = Arc::unwrap_or_clone(pixels);
         let (w, h) = (i64::from(pixels.width()), i64::from(pixels.height()));
         let target = pixels.data_as_u8_slice_mut();
@@ -914,8 +913,17 @@ fn measure(layout: &Layout<[u8; 4]>) -> TextSize {
     size
 }
 
-fn about(kind: ImageAlphaType) -> PixelMetadata {
-    PixelMetadata::new(kind, true)
+/// A picture from its pixels, four bytes each. `None` when that is not how
+/// many bytes there are.
+fn pixmap(data: Vec<u8>, width: u16, height: u16, kind: ImageAlphaType) -> Option<Pixmap> {
+    if data.len() != usize::from(width) * usize::from(height) * 4 {
+        return None;
+    }
+    // `from_parts` panics if there is spare room for half a pixel, which a
+    // `Vec` that grew while it was filled may have. A boxed slice has none.
+    let data = data.into_boxed_slice().into_vec();
+    let about = PixelMetadata::new(kind, true);
+    Some(Pixmap::from_parts(data, width, height, about))
 }
 
 /// Runs `work` with a stack that deeply nested SVGs need.
@@ -973,10 +981,7 @@ fn decode(file: &[u8], width: u32, height: u32) -> Option<Pixmap> {
             Some((out, ImageAlphaType::Alpha))
         })?,
     };
-    if rgba.len() != usize::from(w) * usize::from(h) * 4 {
-        return None;
-    }
-    Some(Pixmap::from_parts(rgba, w, h, about(kind)))
+    pixmap(rgba, w, h, kind)
 }
 
 #[cfg(test)]
@@ -1037,6 +1042,21 @@ mod tests {
         let pixels = painter.read(id, 0, 0, 4, 4).unwrap();
         std::fs::remove_file(&file).unwrap();
         assert!(pixels.iter().all(|&byte| byte == 0));
+    }
+
+    /// Pixels come in a `Vec` that grew while it was filled, so there may be
+    /// room for any number of bytes in it.
+    #[test]
+    fn pixels_with_odd_room_can_be_written() {
+        let mut painter = Painter::new();
+        let id = painter.make(3, 3).unwrap();
+        for spare in 0..8 {
+            let mut data = Vec::with_capacity(36 + spare);
+            data.extend([10, 20, 30 + spare as u8, 255].repeat(9));
+            let sent = data.clone(); // Has no spare room.
+            painter.write(id, 0, 0, 3, data);
+            assert_eq!(painter.read(id, 0, 0, 3, 3).unwrap(), sent);
+        }
     }
 
     /// Whatever a script sends, drawing ends and nothing panics.

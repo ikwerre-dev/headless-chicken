@@ -216,6 +216,8 @@ All notable changes to this project are documented here. The format follows
 - A `max-age` too large for a date made the request fail.
 
 ### Fixed
+- `putImageData` could crash the page, and the session with it, when all pixels
+  were light, as in a white picture.
 - `headless-chicken serve` now reaps idle browser sessions in the background
   even when no new session requests arrive, enforces per-client session
   ownership on step and delete endpoints when `--rate-limit` is enabled, and
