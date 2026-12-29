@@ -794,22 +794,18 @@ async fn start_session(
 
 async fn session_step(
     State(state): State<AppState>,
-    Extension(client): Extension<ClientAddr>,
     Path(session_id): Path<String>,
     Json(step): Json<Step>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let required_owner = state.limiter.is_public().then_some(client);
-    let session = state.sessions.get(&session_id, required_owner)?;
+    let session = state.sessions.get(&session_id)?;
     Ok(Json(step_json(session.step(step).await)))
 }
 
 async fn end_session(
     State(state): State<AppState>,
-    Extension(client): Extension<ClientAddr>,
     Path(session_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let required_owner = state.limiter.is_public().then_some(client);
-    if state.sessions.remove(&session_id, required_owner) {
+    if state.sessions.remove(&session_id) {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(session_not_found())

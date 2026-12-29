@@ -1,4 +1,4 @@
-//! Live browser session registry, owner isolation, and background idle reaping.
+//! Live browser session registry, per-client limits, and background idle reaping.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError, Weak};
@@ -30,6 +30,11 @@ struct OpenSession {
 }
 
 /// Live sessions indexed by opaque ID.
+///
+/// The ID is what grants access: 128 random bits, told only to whoever started
+/// the session. The client address is not checked again, because it changes
+/// while a visitor works (IPv4 to IPv6, Wi-Fi to mobile data). It only decides
+/// whose limit a session counts against.
 ///
 /// Idle entries are pruned lazily on access and periodically by [`spawn_reaper`]
 /// so abandoned OS threads and `QuickJS` runtimes do not linger when traffic stops.
@@ -81,24 +86,14 @@ impl Sessions {
     }
 
     /// Looks up a session and refreshes its idle timer.
-    ///
-    /// When `required_owner` is `Some`, returns `session_not_found` for any
-    /// session owned by another client without refreshing its idle timer.
-    pub(crate) fn get(
-        &self,
-        session_id: &str,
-        required_owner: Option<ClientAddr>,
-    ) -> Result<Session, ApiError> {
+    pub(crate) fn get(&self, session_id: &str) -> Result<Session, ApiError> {
         let (found, expired) = {
             let mut entries = self.lock_entries();
             let expired = prune_locked(&mut entries, self.idle_timeout);
-            let matched = entries
-                .get_mut(session_id)
-                .filter(|open_session| owner_matches(open_session.owner, required_owner))
-                .map(|open_session| {
-                    open_session.last_used = Instant::now();
-                    open_session.session.clone()
-                });
+            let matched = entries.get_mut(session_id).map(|open_session| {
+                open_session.last_used = Instant::now();
+                open_session.session.clone()
+            });
             drop(entries);
             (matched, expired)
         };
@@ -106,20 +101,12 @@ impl Sessions {
         found.ok_or_else(session_not_found)
     }
 
-    /// Removes a session if it exists and matches `required_owner` (when set).
-    pub(crate) fn remove(&self, session_id: &str, required_owner: Option<ClientAddr>) -> bool {
+    /// Removes a session if it exists.
+    pub(crate) fn remove(&self, session_id: &str) -> bool {
         let (removed, expired) = {
             let mut entries = self.lock_entries();
             let expired = prune_locked(&mut entries, self.idle_timeout);
-            let allowed = entries
-                .get(session_id)
-                .is_some_and(|open_session| owner_matches(open_session.owner, required_owner));
-            let removed = if allowed {
-                entries.remove(session_id)
-            } else {
-                None
-            };
-            (removed, expired)
+            (entries.remove(session_id), expired)
         };
         drop(expired);
         let was_removed = removed.is_some();
@@ -186,7 +173,7 @@ pub(crate) fn spawn_reaper(
     })
 }
 
-/// Error returned when a session does not exist, expired, or belongs to another client.
+/// Error returned when a session does not exist or expired.
 pub(crate) fn session_not_found() -> ApiError {
     ApiError {
         retry_after: None,
@@ -207,10 +194,6 @@ fn reap_once(sessions: &Weak<Sessions>) -> bool {
         tracing::debug!(evicted, "evicted idle browser sessions");
     }
     true
-}
-
-fn owner_matches(session_owner: ClientAddr, required_owner: Option<ClientAddr>) -> bool {
-    required_owner.is_none_or(|caller| session_owner == caller)
 }
 
 fn check_capacity(

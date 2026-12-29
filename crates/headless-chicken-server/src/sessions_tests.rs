@@ -57,43 +57,16 @@ async fn should_evict_idle_sibling_while_keeping_refreshed_session_alive() {
     );
 
     tokio::time::sleep(Duration::from_millis(55)).await;
-    assert!(sessions.get(&active_id, Some(owner)).is_ok());
+    assert!(sessions.get(&active_id).is_ok());
 
     tokio::time::sleep(Duration::from_millis(65)).await;
     assert_eq!(sessions.len(), 1);
-    assert!(sessions.get(&stale_id, Some(owner)).is_err());
-    assert!(sessions.get(&active_id, Some(owner)).is_ok());
+    assert!(sessions.get(&stale_id).is_err());
+    assert!(sessions.get(&active_id).is_ok());
 
     coordinator.trigger();
     let joined = tokio::time::timeout(Duration::from_millis(200), reaper).await;
     assert!(joined.is_ok());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn should_not_refresh_idle_deadline_when_foreign_client_probes_session() {
-    let browser = new_browser();
-    let sessions = Sessions::new(Duration::from_millis(90));
-    let owner = client_addr(1);
-    let stranger = client_addr(2);
-    let session_id = insert_session(&sessions, &browser, owner, MAX_SESSIONS);
-
-    tokio::time::sleep(Duration::from_millis(55)).await;
-    let Err(foreign_error) = sessions.get(&session_id, Some(stranger)) else {
-        panic!("stranger must not access owner session");
-    };
-    let Err(missing_error) = sessions.get("nonexistent-session-id", Some(stranger)) else {
-        panic!("missing session must fail");
-    };
-    assert_eq!(foreign_error.status, missing_error.status);
-    assert_eq!(foreign_error.body.code, missing_error.body.code);
-    assert_eq!(foreign_error.body.message, missing_error.body.message);
-    assert!(!sessions.remove(&session_id, Some(stranger)));
-    assert_eq!(sessions.len(), 1);
-
-    // Because the stranger's probe did not refresh `last_used`, the session expires on schedule.
-    tokio::time::sleep(Duration::from_millis(55)).await;
-    assert_eq!(sessions.evict_idle(), 1);
-    assert_eq!(sessions.len(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
