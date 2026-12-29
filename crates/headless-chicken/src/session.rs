@@ -1082,6 +1082,32 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn scripts_write_pixels_of_any_size() {
+        let server = FixtureServer::start().await;
+        let lines = logged(
+            &server,
+            "/login",
+            r#"
+            const c = document.createElement("canvas").getContext("2d");
+            const wrong = [];
+            for (const least of [0, 128, 255]) for (let w = 1; w <= 9; w++) for (let h = 1; h <= 9; h++) {
+                const image = c.createImageData(w, h);
+                for (let i = 0; i < image.data.length; i++) image.data[i] = i % 4 === 3 ? 255 : Math.max(least, (i * 7) % 256);
+                try {
+                    c.putImageData(image, 0, 0);
+                    if (c.getImageData(0, 0, w, h).data.join() !== image.data.join()) wrong.push(`${least} ${w}x${h}`);
+                } catch (error) {
+                    wrong.push(`${least} ${w}x${h} ${error}`);
+                }
+            }
+            out(`wrong: ${wrong}`);
+            "#,
+        )
+        .await;
+        assert_eq!(lines, ["wrong: ", "done"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn scripts_draw_on_canvases() {
         let server = FixtureServer::start().await;
         let lines = logged(
