@@ -29,7 +29,8 @@ server-side fetcher:
   proxy add `--trust-proxy`, or every visitor shares one budget. It limits
   load only: it does not stop requests to internal addresses.
   With it, each address also has at most 3 sessions and only sees its own
-  plans.
+  plans. A session belongs to whoever has its id, from any address, so treat
+  session ids like passwords.
 - `--client-ip-header NAME` counts visitors by a header your host sets. Name
   only one that the host always overwrites, or visitors can pick their address.
 - `--block-private` refuses every address outside the public internet, for
